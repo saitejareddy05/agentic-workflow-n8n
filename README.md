@@ -4,6 +4,27 @@
 
 ![Workflow design](diagrams/workflow.png)
 
+
+## Visual summary
+
+| | |
+|---|---|
+| ![Chatbot vs worker](docs/images/06-chatbot-vs-worker.png) | ![Agent-fit scores](docs/images/05-agent-fit-scores.png) |
+
+**n8n canvas (illustrative layout; replace with your real screenshot `screenshots/01-workflow-canvas.png`):**
+![n8n canvas](docs/images/01-n8n-canvas-mockup.png)
+
+**Approval email the human receives:**
+![Approval email](docs/images/02-approval-email-mockup.png)
+
+**Audit log in MongoDB:**
+![MongoDB log](docs/images/03-mongodb-log-mockup.png)
+
+**Stress test, before vs after the safeguard:**
+![Stress test](docs/images/04-stress-test-before-after.png)
+
+> The images in `docs/images/` are illustrative mockups generated for this README. Real screenshots from your own n8n run belong in `screenshots/`.
+
 ## Table of contents
 1. [Overview](#1-overview)
 2. [Part 1: Workers, not chatbots](#2-part-1--workers-not-chatbots)
@@ -115,7 +136,7 @@ Import [`workflow/email-triage-agent.json`](workflow/email-triage-agent.json) in
 (The fallback branches also pass through `Set status` and `Log` nodes.)
 
 ### Screenshots
-Add your own screenshots to [`screenshots/`](screenshots/) using the names below (see [`screenshots/CAPTURE_GUIDE.md`](screenshots/CAPTURE_GUIDE.md) for exactly what to capture).
+Sample placeholder images are included (marked SAMPLE). Replace them with your own screenshots in [`screenshots/`](screenshots/) using the names below (see [`screenshots/CAPTURE_GUIDE.md`](screenshots/CAPTURE_GUIDE.md) for exactly what to capture).
 
 | File | What it shows |
 |---|---|
