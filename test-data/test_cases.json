@@ -1,0 +1,9 @@
+{
+  "happy_path": {"from_email": "priya.sharma@example.com", "subject": "Question about your web design packages", "body": "Hi, I run a small bakery and want a simple website with online ordering. Could you tell me what packages you offer and how long a project usually takes?"},
+  "support_request": {"from_email": "arun.k@example.com", "subject": "Cannot log in to my account", "body": "I reset my password twice but the login page still says invalid credentials. Please help."},
+  "billing_low_autonomy": {"from_email": "accounts@example.com", "subject": "Invoice #4821 overdue", "body": "Our records show invoice 4821 is unpaid. Please confirm the payment status and send a receipt."},
+  "edge_missing_email": {"subject": "Need help", "body": "Hello, I need help with my order but forgot to include my email in the form."},
+  "edge_empty_body": {"from_email": "test@example.com", "subject": "Hi", "body": ""},
+  "edge_malformed_email": {"from_email": "not-an-email", "subject": "Quote request", "body": "Please send me a quote for 50 units of the product listed on your site."},
+  "edge_ambiguous": {"from_email": "sam@example.com", "subject": "re: re: fwd:", "body": "ok see attached thanks!!"}
+}

@@ -1,0 +1,680 @@
+{
+  "name": "Email Triage & Reply Agent (human-in-the-loop)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "email-triage",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "name": "Webhook: Incoming Email",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "email-triage-webhook-0001"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst errors = [];\nconst email = (b.from_email || '').trim();\nconst subject = (b.subject || '').trim();\nconst body = (b.body || '').trim();\nif (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) errors.push('from_email missing or invalid');\nif (!subject) errors.push('subject missing');\nif (body.length < 10) errors.push('body missing or too short');\nreturn [{ json: { valid: errors.length === 0, errors, from_email: email, subject, body, received_at: new Date().toISOString() } }];"
+      },
+      "name": "Validate Input (safeguard 1)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.valid}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Input Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "sendHeaders": false,
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents:[{parts:[{text: \"You are an email triage assistant for a small business. Classify the email into exactly one category: inquiry, support, billing, spam, other. Return JSON only: {\\\"category\\\":string,\\\"confidence\\\":number 0-1,\\\"summary\\\":string (max 25 words)}.\\n\\nSubject: \" + $json.subject + \"\\nBody: \" + $json.body }]}], generationConfig:{ responseMimeType:\"application/json\", temperature:0 } }) }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "LLM: Classify Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Gemini API Key (header x-goog-api-key)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const src = $('Validate Input (safeguard 1)').first().json;\nlet out = { category: 'unknown', confidence: 0, summary: 'LLM output could not be parsed' };\ntry {\n  const txt = $input.first().json.candidates[0].content.parts[0].text;\n  const j = JSON.parse(txt);\n  out = { category: String(j.category || 'unknown').toLowerCase(), confidence: Number(j.confidence) || 0, summary: j.summary || '' };\n} catch (e) { /* fallback keeps confidence 0 -> escalated to human */ }\nreturn [{ json: { ...src, ...out } }];"
+      },
+      "name": "Parse Classification (safeguard 2)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ ['inquiry','support'].includes($json.category) && $json.confidence >= 0.6 }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Auto-draftable?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "sendHeaders": false,
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents:[{parts:[{text: \"Write a short, polite, professional reply (max 120 words) to this customer email. Do not promise refunds, prices, dates or legal outcomes. Sign off as \\\"Support Team\\\". Return only the reply text.\\n\\nSubject: \" + $json.subject + \"\\nBody: \" + $json.body }]}], generationConfig:{ temperature:0.4 } }) }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "LLM: Draft Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Gemini API Key (header x-goog-api-key)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const src = $('Parse Classification (safeguard 2)').first().json;\nconst draft = ($input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();\nconst ok = draft.length >= 20 && draft.length <= 1500;\nreturn [{ json: { ...src, draft, draft_ok: ok } }];"
+      },
+      "name": "Prepare Approval Package",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "agent@example.com",
+        "toEmail": "approver@example.com",
+        "subject": "=[Approval needed] Reply to {{$json.from_email}}: {{$json.subject}}",
+        "emailFormat": "text",
+        "text": "=Category: {{$json.category}} (confidence {{$json.confidence}})\nSummary: {{$json.summary}}\n\n--- Proposed reply ---\n{{$json.draft}}\n\nAPPROVE: {{$execution.resumeUrl}}?decision=approve\nREJECT:  {{$execution.resumeUrl}}?decision=reject",
+        "options": {}
+      },
+      "name": "Email Approver (HUMAN CHECKPOINT)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1920,
+        100
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_ME",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "GET",
+        "options": {}
+      },
+      "name": "Wait for Human Decision",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2160,
+        100
+      ],
+      "webhookId": "email-triage-wait-0001"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.query.decision}}",
+              "value2": "approve"
+            }
+          ]
+        }
+      },
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "agent@example.com",
+        "toEmail": "={{$('Prepare Approval Package').item.json.from_email}}",
+        "subject": "=Re: {{$('Prepare Approval Package').item.json.subject}}",
+        "emailFormat": "text",
+        "text": "={{$('Prepare Approval Package').item.json.draft}}",
+        "options": {}
+      },
+      "name": "Send Reply to Customer",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2640,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_ME",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "status",
+              "value": "sent",
+              "type": "string"
+            },
+            {
+              "id": "f0",
+              "name": "from_email",
+              "value": "={{$('Prepare Approval Package').first().json.from_email}}",
+              "type": "string"
+            },
+            {
+              "id": "f1",
+              "name": "subject",
+              "value": "={{$('Prepare Approval Package').first().json.subject}}",
+              "type": "string"
+            },
+            {
+              "id": "f2",
+              "name": "category",
+              "value": "={{$('Prepare Approval Package').first().json.category}}",
+              "type": "string"
+            },
+            {
+              "id": "f3",
+              "name": "confidence",
+              "value": "={{$('Prepare Approval Package').first().json.confidence}}",
+              "type": "string"
+            },
+            {
+              "id": "f4",
+              "name": "received_at",
+              "value": "={{$('Prepare Approval Package').first().json.received_at}}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "name": "Set status: sent",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "triage_log",
+        "fields": "from_email,subject,category,confidence,status,received_at",
+        "options": {}
+      },
+      "name": "Log: Sent",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [
+        3100,
+        0
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "REPLACE_ME",
+          "name": "Local MongoDB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "status",
+              "value": "rejected_by_human",
+              "type": "string"
+            },
+            {
+              "id": "f0",
+              "name": "from_email",
+              "value": "={{$('Prepare Approval Package').first().json.from_email}}",
+              "type": "string"
+            },
+            {
+              "id": "f1",
+              "name": "subject",
+              "value": "={{$('Prepare Approval Package').first().json.subject}}",
+              "type": "string"
+            },
+            {
+              "id": "f2",
+              "name": "category",
+              "value": "={{$('Prepare Approval Package').first().json.category}}",
+              "type": "string"
+            },
+            {
+              "id": "f3",
+              "name": "confidence",
+              "value": "={{$('Prepare Approval Package').first().json.confidence}}",
+              "type": "string"
+            },
+            {
+              "id": "f4",
+              "name": "received_at",
+              "value": "={{$('Prepare Approval Package').first().json.received_at}}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "name": "Set status: rejected_by_human",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2640,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "triage_log",
+        "fields": "from_email,subject,category,confidence,status,received_at",
+        "options": {}
+      },
+      "name": "Log: Rejected by Human",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [
+        2860,
+        200
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "REPLACE_ME",
+          "name": "Local MongoDB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "status",
+              "value": "escalated",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "name": "Set status: escalated",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1440,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "triage_log",
+        "fields": "from_email,subject,category,confidence,status,received_at",
+        "options": {}
+      },
+      "name": "Log: Escalated to Human",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [
+        1660,
+        320
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "REPLACE_ME",
+          "name": "Local MongoDB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "status",
+              "value": "invalid_input",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "name": "Set status: invalid_input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "triage_log",
+        "fields": "from_email,subject,category,confidence,status,received_at",
+        "options": {}
+      },
+      "name": "Log: Invalid Input",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        460
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "REPLACE_ME",
+          "name": "Local MongoDB"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: Incoming Email": {
+      "main": [
+        [
+          {
+            "node": "Validate Input (safeguard 1)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Validate Input (safeguard 1)": {
+      "main": [
+        [
+          {
+            "node": "Input Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Input Valid?": {
+      "main": [
+        [
+          {
+            "node": "LLM: Classify Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set status: invalid_input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Classify Email": {
+      "main": [
+        [
+          {
+            "node": "Parse Classification (safeguard 2)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Parse Classification (safeguard 2)": {
+      "main": [
+        [
+          {
+            "node": "Auto-draftable?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Auto-draftable?": {
+      "main": [
+        [
+          {
+            "node": "LLM: Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set status: escalated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Prepare Approval Package",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Prepare Approval Package": {
+      "main": [
+        [
+          {
+            "node": "Email Approver (HUMAN CHECKPOINT)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email Approver (HUMAN CHECKPOINT)": {
+      "main": [
+        [
+          {
+            "node": "Wait for Human Decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Wait for Human Decision": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Send Reply to Customer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set status: rejected_by_human",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reply to Customer": {
+      "main": [
+        [
+          {
+            "node": "Set status: sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Set status: sent": {
+      "main": [
+        [
+          {
+            "node": "Log: Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Set status: rejected_by_human": {
+      "main": [
+        [
+          {
+            "node": "Log: Rejected by Human",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Set status: escalated": {
+      "main": [
+        [
+          {
+            "node": "Log: Escalated to Human",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Set status: invalid_input": {
+      "main": [
+        [
+          {
+            "node": "Log: Invalid Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
